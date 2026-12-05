@@ -1,0 +1,13 @@
+**/node_modules
+**/.next
+**/.turbo
+**/coverage
+**/test-results
+**/playwright-report
+**/playwright/.auth
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+.git
+services/api/.venv
+services/**/__pycache__

@@ -1,0 +1,23 @@
+{
+  "name": "algolab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AlgoLab — educational algorithmic trading simulator (monorepo root)",
+  "workspaces": [
+    "apps/web",
+    "packages/shared",
+    "tests/e2e"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev --workspace @algolab/web",
+    "build:web": "npm run build --workspace @algolab/web",
+    "lint:web": "npm run lint --workspace @algolab/web",
+    "typecheck:web": "npm run typecheck --workspace @algolab/web",
+    "test:web": "npm run test --workspace @algolab/web",
+    "test:e2e": "npm run test --workspace @algolab/e2e",
+    "generate:api-types": "node scripts/generate-api-types.mjs"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

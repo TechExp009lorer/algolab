@@ -1,0 +1,160 @@
+name: algolab
+
+# Full stack:  docker compose up -d --build      → http://localhost:3100
+# Infra only:  docker compose up -d postgres redis   (for running API/worker/web locally)
+#
+# Ports avoid common local services: web 3100, api 8000, postgres 5544→5432, redis 6390→6379.
+# Override them (and secrets) in a .env file next to this file — see .env.example.
+
+x-app-env: &app-env
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  LOG_JSON: ${LOG_JSON:-true}
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-algolab}:${POSTGRES_PASSWORD:-algolab}@postgres:5432/${POSTGRES_DB:-algolab}
+  REDIS_URL: redis://redis:6379/0
+  CELERY_BROKER_URL: redis://redis:6379/1
+  SECRET_KEY: ${SECRET_KEY:-dev-insecure-secret-change-me-0123456789abcdef}
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3100}
+  FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-*}
+  TASK_EXECUTION_MODE: celery
+  ENABLE_SIMULATED_FEED: ${ENABLE_SIMULATED_FEED:-true}
+  PAPER_TICK_SECONDS: ${PAPER_TICK_SECONDS:-15}
+  REGISTER_RATE_LIMIT_ATTEMPTS: ${REGISTER_RATE_LIMIT_ATTEMPTS:-20}
+  LOGIN_RATE_LIMIT_ATTEMPTS: ${LOGIN_RATE_LIMIT_ATTEMPTS:-10}
+  BACKTEST_TIMEOUT_SECONDS: ${BACKTEST_TIMEOUT_SECONDS:-300}
+  ALPACA_API_KEY_ID: ${ALPACA_API_KEY_ID:-}
+  ALPACA_API_SECRET_KEY: ${ALPACA_API_SECRET_KEY:-}
+  ALPACA_SUBSCRIPTION: ${ALPACA_SUBSCRIPTION:-basic}
+  ALPACA_LIVE_FEED: ${ALPACA_LIVE_FEED:-iex}
+  ALPACA_HISTORICAL_FEED: ${ALPACA_HISTORICAL_FEED:-sip}
+
+x-backend: &backend
+  build:
+    context: ./services
+    dockerfile: api/Dockerfile
+  image: algolab-backend:latest
+  environment: *app-env
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-algolab}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-algolab}
+      POSTGRES_DB: ${POSTGRES_DB:-algolab}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5544}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-algolab} -d ${POSTGRES_DB:-algolab}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_HOST_PORT:-6390}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # One-shot: Alembic migrations + idempotent seed (instruments, strategies, DEMO DATA)
+  migrate:
+    <<: *backend
+    command: ["migrate"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    command: ["api"]
+    ports:
+      - "${API_HOST_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  # Historical backtests + housekeeping
+  worker:
+    <<: *backend
+    command: ["worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A algolab.worker.celery_app inspect ping -d backtests@$$HOSTNAME --timeout 5 >/dev/null"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
+
+  # Live paper trading + market-data ingestion / provider health
+  paper-worker:
+    <<: *backend
+    command: ["paper-worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A algolab.worker.celery_app inspect ping -d paper@$$HOSTNAME --timeout 5 >/dev/null"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
+
+  # Celery beat: only schedules work (paper ticks, provider status, snapshots, cleanup)
+  scheduler:
+    <<: *backend
+    command: ["scheduler"]
+    # beat touches a heartbeat file on every loop (at least every 30 s)
+    healthcheck:
+      test: ["CMD", "python", "-m", "algolab.cli", "scheduler-health", "--max-age", "120"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    image: algolab-web:latest
+    environment:
+      API_INTERNAL_URL: http://api:8000
+    ports:
+      - "${WEB_HOST_PORT:-3100}:3100"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:

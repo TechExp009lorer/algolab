@@ -1,0 +1,44 @@
+# --- secrets / local configuration -----------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- Node / Next.js -----------------------------------------------------------------------
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+.turbo/
+coverage/
+npm-debug.log*
+
+# --- Python --------------------------------------------------------------------------------
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+celerybeat-schedule*
+
+# --- test artifacts ------------------------------------------------------------------------
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# --- editors / OS --------------------------------------------------------------------------
+.DS_Store
+.idea/
+*.swp
+
+# --- Claude Code personal settings ---------------------------------------------------------
+.claude/settings.local.json

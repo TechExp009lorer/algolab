@@ -1,0 +1,192 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: "0.13.1"
+  NODE_VERSION: "22"
+
+jobs:
+  backend:
+    name: Backend · lint, types, migrations, tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: algolab
+          POSTGRES_PASSWORD: algolab
+          POSTGRES_DB: algolab
+        ports: ["5544:5432"]
+        options: >-
+          --health-cmd "pg_isready -U algolab -d algolab"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6390:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      UV_FROZEN: "1"
+      DATABASE_URL: postgresql+psycopg://algolab:algolab@localhost:5544/algolab
+      REDIS_URL: redis://localhost:6390/0
+      CELERY_BROKER_URL: redis://localhost:6390/1
+      TEST_DATABASE_URL: postgresql+psycopg://algolab:algolab@localhost:5544/algolab_test
+      TEST_REDIS_URL: redis://localhost:6390/15
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: services/api/uv.lock
+
+      - name: Install dependencies (Python 3.13 from .python-version, locked)
+        run: uv sync
+
+      - name: Ruff (lint + format)
+        run: |
+          uv run ruff check src tests
+          uv run ruff format --check src tests
+
+      - name: Mypy (strict)
+        run: uv run mypy src
+
+      - name: Create the test database
+        run: docker exec ${{ job.services.postgres.id }} psql -U algolab -d algolab -c "CREATE DATABASE algolab_test OWNER algolab"
+
+      - name: Migrations apply, match the models and are reversible
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+
+      - name: Seed reference + DEMO data (twice — must be idempotent)
+        run: |
+          uv run python -m algolab.cli seed
+          uv run python -m algolab.cli seed
+
+      - name: Pytest (unit + integration) with coverage
+        run: uv run pytest tests --cov=algolab --cov-report=term-missing:skip-covered --cov-fail-under=85
+
+  frontend:
+    name: Frontend · lint, types, unit tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci
+
+      - name: ESLint
+        run: npm run lint -w @algolab/web
+
+      - name: TypeScript (route types generated first)
+        run: npm run typecheck -w @algolab/web
+
+      - name: Vitest
+        run: npm run test -w @algolab/web
+
+      - name: Production build
+        run: npm run build -w @algolab/web
+
+  api-contract:
+    name: API types match the backend schema
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: services/api/uv.lock
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install dependencies
+        run: |
+          (cd services/api && uv sync --frozen)
+          npm ci
+
+      - name: Regenerate packages/shared from the OpenAPI schema
+        run: npm run generate:api-types
+
+      - name: Fail on drift
+        run: |
+          if [ -n "$(git status --porcelain -- packages/shared)" ]; then
+            git --no-pager diff --stat -- packages/shared
+            echo "::error::packages/shared is out of date. Run 'npm run generate:api-types' and commit the result."
+            exit 1
+          fi
+
+  e2e:
+    name: End-to-end · Docker Compose stack + Playwright
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Build and start the full stack (waits for every healthcheck)
+        run: docker compose up -d --build --wait --wait-timeout 300
+
+      - name: Install Playwright
+        run: |
+          npm ci
+          npm run install-browsers -w @algolab/e2e -- --with-deps
+
+      - name: Playwright
+        env:
+          E2E_BASE_URL: http://localhost:3100
+        run: npm run test:e2e
+
+      - name: Collect service logs
+        if: failure()
+        run: docker compose logs --no-color --timestamps > compose-logs.txt
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-report
+          path: |
+            tests/e2e/playwright-report
+            tests/e2e/test-results
+            compose-logs.txt
+          retention-days: 7
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
