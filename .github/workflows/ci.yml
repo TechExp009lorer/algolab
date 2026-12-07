@@ -52,7 +52,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v10
+      # Full version: setup-uv publishes no major-version tag (like @v10) after v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
@@ -120,7 +121,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v10
+      # Full version: setup-uv publishes no major-version tag (like @v10) after v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
