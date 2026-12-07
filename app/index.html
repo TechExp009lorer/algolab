@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>AlgoLab — Algorithmic Trading Simulator</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: #0a0e17; color: #e6e9f0;
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 30rem; padding: 2rem; text-align: center; }
+  .logo { font-size: 1.75rem; font-weight: 700; letter-spacing: -0.01em; }
+  .logo span { color: #818cf8; }
+  .spinner {
+    width: 1.5rem; height: 1.5rem; margin: 1.5rem auto 0; border-radius: 50%;
+    border: 3px solid #1e2638; border-top-color: #818cf8; animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #status { color: #9aa3b5; margin: 1rem 0 0; }
+  .note { color: #6b7385; font-size: 0.85rem; margin-top: 2.5rem; }
+  a { color: #a5b4fc; }
+</style>
+</head>
+<body>
+<main>
+  <div class="logo">Algo<span>Lab</span></div>
+  <div class="spinner" aria-hidden="true"></div>
+  <p id="status" role="status">Opening the live app&hellip;</p>
+  <noscript><p>This page needs JavaScript to find the app's current address.</p></noscript>
+  <p class="note">An educational trading simulator: virtual money only.
+    <a href="https://github.com/TechExp009lorer/algolab">Source code</a></p>
+</main>
+<script>
+  // The app runs on its developer's computer behind a Cloudflare tunnel, whose address changes
+  // whenever the tunnel is renewed. url.json, next to this page, always holds the current one.
+  const status = document.getElementById("status");
+  async function openApp() {
+    try {
+      const res = await fetch("url.json?t=" + Date.now(), { cache: "no-store" });
+      if (!res.ok) throw new Error("no address published yet");
+      const { url } = await res.json();
+      // only leave this page once the address answers (a renewed tunnel needs a minute or two)
+      await fetch(url + "/api/v1/health/live", { mode: "no-cors", cache: "no-store" });
+      location.replace(url);
+    } catch {
+      status.textContent =
+        "The app is not reachable right now: it is restarting, or its computer is offline. " +
+        "This page keeps trying and opens it as soon as it is back.";
+      setTimeout(openApp, 15000);
+    }
+  }
+  openApp();
+</script>
+</body>
+</html>
