@@ -43,8 +43,10 @@
       const res = await fetch("url.json?t=" + Date.now(), { cache: "no-store" });
       if (!res.ok) throw new Error("no address published yet");
       const { url } = await res.json();
-      // only leave this page once the address answers (a renewed tunnel needs a minute or two)
-      await fetch(url + "/api/v1/health/live", { mode: "no-cors", cache: "no-store" });
+      // only leave this page once the app itself answers: an offline tunnel still returns
+      // Cloudflare error pages (the app allows this site's origin to read the status)
+      const health = await fetch(url + "/api/v1/health/live", { cache: "no-store" });
+      if (!health.ok) throw new Error("app not answering");
       location.replace(url);
     } catch {
       status.textContent =
